@@ -79,9 +79,10 @@ services:
     mem_limit: 512m
 
   spark:
-    build:
-      context: ./docker/spark
-    image: gridstress-spark:4.1.4-local
+    build: &spark-build
+      context: .
+      dockerfile: docker/spark/Dockerfile
+    image: &spark-image gridstress-spark:4.1.4-local
     restart: unless-stopped
     depends_on:
       kafka-init:
@@ -162,23 +163,20 @@ services:
 
   # Run explicitly with: docker compose run --rm demo-producer
   demo-producer:
-    image: apache/kafka:4.2.2
+    build: *spark-build
+    image: *spark-image
     profiles: ["demo"]
     environment:
-      KAFKA_HEAP_OPTS: -Xms32m -Xmx128m
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_TOPIC: gridstress.demand.demo.v1
     depends_on:
       kafka-init:
         condition: service_completed_successfully
     volumes:
+      - ./jobs:/opt/gridstress/jobs:ro
       - ./demo/events.jsonl:/demo/events.jsonl:ro
-    entrypoint: ["/bin/bash", "-ec"]
-    command:
-      - >-
-        /opt/kafka/bin/kafka-console-producer.sh
-        --bootstrap-server kafka:9092
-        --topic gridstress.demand.demo.v1
-        --producer-property acks=all
-        < /demo/events.jsonl
+    entrypoint: ["python3", "/opt/gridstress/jobs/send_kafka.py"]
+    command: ["/demo/events.jsonl"]
     mem_limit: 256m
 
 volumes:

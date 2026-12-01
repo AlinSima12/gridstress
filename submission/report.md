@@ -14,13 +14,15 @@ A local volume retains the raw inputs and cleaned Parquet history. Spark calcula
 
 City Central averaged **44.91 MW** across 10,345 valid readings from 15°C to below 20°C. It averaged **52.19 MW** across 10,971 readings from 20°C to below 25°C and **64.02 MW** across 2,554 readings from 25°C to below 30°C. The warmer bands coincided with higher average demand. These averages also include differences in hour, season and weekday usage.
 
-The baseline uses median historical demand in groups with at least five distinct dates. February determines the station-specific alert threshold. At 07:45 Sydney time on 3 March 2025, City Central recorded **70.832 MW** against an expected **49.591 MW**. The **21.241 MW** difference exceeded its **19.690 MW** threshold. This reading warrants review. Capacity and network switching records would be needed to diagnose equipment stress.
+The median benchmark uses historical demand in groups with at least five distinct dates. Grafana flags differences from the daily AI forecast using each station’s February threshold. At 08:45 Sydney time on 14 March 2025, City Central recorded **82.273 MW** against an AI forecast of **60.294 MW**. The **21.979 MW** difference exceeded its **20.456 MW** threshold. This reading warrants review. Capacity and network switching records would be needed to diagnose equipment stress.
 
 ## Verification
 
 The synthetic nine-reading test passed before and after a Spark restart. The source-accounting check passed. Six Spark fixtures covered normal load, high and low alerts, sparse history, missing weather and invalid load. A real March–April replay targeted 500 readings per second. Spark was restarted during that replay. PostgreSQL finished with **17,268 unique station/time results**. They agreed with batch scoring, and all had matching weather. The observed end-to-end rate was **387.73 readings per second** and mean send-to-storage delay was **2.97 seconds**. These measurements include the restart and apply to this local run.
 
 For a same-period comparison, we replayed the 8,928 March readings twice. At a target of 100 readings per second, the measured rate was 88.05 per second and mean delay was 2.54 seconds. At a target of 500, the measured rate was 369.64 per second and mean delay was 2.44 seconds. The backlog drained in both runs and the same keys and scores remained. Docker reported 18 CPUs and 8,319,213,568 bytes of total memory. Spark ran with two local worker threads and a 2 GB container limit.
+
+A follow-up recovery test tagged each replay with its own ID. With Spark stopped, the previous run’s 17,268 rows could not pass the new run’s check. Grafana showed all three stations with zero arrivals. After restart, Spark stored both rejected test messages and processed the valid reading that followed. The second run matched all 17,268 expected keys and scores. The coverage panel accounted for 17,280 source slots, including 12 unclear clock-change slots and 74 received readings with missing demand.
 
 ## Limits and reproducibility
 

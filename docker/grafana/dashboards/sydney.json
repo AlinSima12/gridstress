@@ -42,7 +42,7 @@
     {
       "id": 2,
       "type": "timeseries",
-      "title": "Observed and expected demand (MW)",
+      "title": "Predicted demand using recorded weather (MW)",
       "gridPos": {
         "x": 0,
         "y": 8,
@@ -59,7 +59,7 @@
           "format": "time_series",
           "rawQuery": true,
           "editorMode": "code",
-          "rawSql": "SELECT event_time AS time,substation_id,load_mw,expected FROM readings WHERE $__timeFilter(event_time) ORDER BY 1"
+          "rawSql": "SELECT event_time AS time,substation_id,load_mw,expected FROM current_forecast WHERE $__timeFilter(event_time) ORDER BY 1"
         }
       ],
       "options": {
@@ -72,7 +72,7 @@
     {
       "id": 3,
       "type": "timeseries",
-      "title": "Difference from baseline (MW)",
+      "title": "Difference from AI forecast (MW)",
       "gridPos": {
         "x": 0,
         "y": 16,
@@ -89,7 +89,7 @@
           "format": "time_series",
           "rawQuery": true,
           "editorMode": "code",
-          "rawSql": "SELECT event_time AS time,substation_id,delta FROM readings WHERE $__timeFilter(event_time) ORDER BY 1"
+          "rawSql": "SELECT event_time AS time,substation_id,delta FROM current_forecast WHERE $__timeFilter(event_time) ORDER BY 1"
         }
       ],
       "options": {
@@ -119,7 +119,7 @@
           "format": "time_series",
           "rawQuery": true,
           "editorMode": "code",
-          "rawSql": "SELECT DISTINCT event_time AS time,temperature FROM readings WHERE $__timeFilter(event_time) ORDER BY 1"
+          "rawSql": "SELECT DISTINCT event_time AS time,temperature FROM current_replay_readings WHERE $__timeFilter(event_time) ORDER BY 1"
         }
       ],
       "options": {
@@ -149,14 +149,14 @@
           "format": "table",
           "rawQuery": true,
           "editorMode": "code",
-          "rawSql": "SELECT event_time,substation_id,load_mw,expected,delta FROM alerts WHERE $__timeFilter(event_time) ORDER BY 1 DESC"
+          "rawSql": "SELECT event_time,substation_id,load_mw,expected,delta FROM current_forecast WHERE alert AND $__timeFilter(event_time) ORDER BY 1 DESC"
         }
       ]
     },
     {
       "id": 6,
       "type": "table",
-      "title": "Reading coverage",
+      "title": "Replay coverage by Sydney source day",
       "gridPos": {
         "x": 0,
         "y": 40,
@@ -173,7 +173,7 @@
           "format": "table",
           "rawQuery": true,
           "editorMode": "code",
-          "rawSql": "SELECT substation_id,count(load_mw) AS valid_readings,count(*) AS received,count(*) FILTER(WHERE temperature IS NOT NULL AND humidity IS NOT NULL) AS weather_matches FROM readings WHERE $__timeFilter(event_time) GROUP BY 1"
+          "rawSql": "SELECT substation_id,sum(expected) AS expected,sum(received) AS received,sum(missing) AS missing,sum(unclear) AS unclear_time,sum(missing_or_invalid_load) AS missing_or_invalid_load,sum(valid_readings) AS valid_readings,sum(weather_matches) AS weather_matches FROM daily_coverage WHERE source_date BETWEEN ($__timeFrom()::timestamptz AT TIME ZONE 'Australia/Sydney')::date AND (($__timeTo()::timestamptz - interval '1 microsecond') AT TIME ZONE 'Australia/Sydney')::date GROUP BY substation_id ORDER BY substation_id"
         }
       ]
     },
@@ -197,7 +197,7 @@
           "format": "time_series",
           "rawQuery": true,
           "editorMode": "code",
-          "rawSql": "SELECT event_time AS time,demand_mw FROM combined WHERE $__timeFilter(event_time) ORDER BY 1"
+          "rawSql": "SELECT event_time AS time,sum(load_mw) AS demand_mw FROM current_replay_readings WHERE $__timeFilter(event_time) GROUP BY event_time HAVING count(load_mw)=3 ORDER BY 1"
         }
       ],
       "options": {

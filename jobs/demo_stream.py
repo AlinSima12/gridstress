@@ -11,8 +11,9 @@ from itertools import islice
 
 import psycopg2
 from psycopg2.extras import execute_values
-from pyspark.sql import SparkSession, functions as F, types as T
-
+from pyspark.sql import SparkSession
+from pyspark.sql import functions as F
+from pyspark.sql import types as T
 
 STATIONS = {
     "City Central 132_11kV",

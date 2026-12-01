@@ -4,44 +4,68 @@ GridStress compares demand at City Central, City North and City South with their
 
 ## Run the application
 
-Start Docker Desktop and run these commands from this directory. The first run downloads container images, a Spark connector and historical weather. Run one preparation or batch job at a time. Stop the project stream before rebuilding a baseline.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and start Docker Desktop. Run these commands from this directory. The first run downloads container images, a Spark connector and historical weather.
 
 ```sh
-scripts/gridstress prepare
-scripts/gridstress batch
-scripts/gridstress stream
-scripts/gridstress replay --rate 100
-scripts/gridstress check
+uv run --locked python scripts/gridstress prepare
+uv run --locked python scripts/gridstress batch
+uv run --locked python scripts/gridstress replay --rate 30
 ```
 
-Open [GridStress Sydney](http://localhost:3000/d/gridstress-sydney). Grafana uses the local admin credentials described below. If replay has finished sending but the check finds missing rows, wait for Spark to finish its pending batches and repeat the check. For the full comparison and recovery test, run the following. The replay rate is a target in readings per second.
+Open [GridStress Sydney](http://localhost:3000/d/gridstress-sydney). Select March 2025 in the Sydney time zone and refresh every 5 seconds. Each replay starts the Sydney stream if needed and opens a new run. The forecast panel shows each Sydney source day before its first meter reading is sent. Actual readings and unusual-demand alerts fill in as Spark stores batches. The historical demand panel stays populated. Starting a new replay requires no deletion of stored readings.
 
 ```sh
-scripts/gridstress replay --end 2025-04-29 --rate 500
+uv run --locked python scripts/gridstress check
+```
+
+Replay reports when Kafka has received all readings. Spark can still have work to do. If the check reports an incomplete run, wait and repeat it. For the full comparison and recovery test, start the first command in one terminal and run the restart from a second terminal once Grafana shows new readings.
+
+```sh
+uv run --locked python scripts/gridstress replay --end 2025-04-29 --rate 100
+```
+
+```sh
 docker compose restart spark
-scripts/gridstress check 2025-04-29
-scripts/gridstress replay --end 2025-04-29 --rate 500
-scripts/gridstress check 2025-04-29
-docker compose down
 ```
 
-Wait for all batches after each replay. Compare runs over the same dates at 100 and 500 readings per second. Collect the metrics immediately after each backlog drains. The timing columns reflect the most recent replay of each key, so mixed replay windows give mixed timing results. Record the printed rate, mean send-to-storage delay and weather coverage alongside Docker memory and CPU settings. Use the Spark UI to see whether pending batches drain. The small driver-side database writer and one broker limit throughput. Adding Kafka partitions, Spark workers and partitioned database writes would address higher sustained volumes.
+After the sender returns successfully, run the check until it passes. Then run the second replay and check it.
+
+```sh
+uv run --locked python scripts/gridstress check 2025-04-29
+uv run --locked python scripts/gridstress replay --end 2025-04-29 --rate 500
+uv run --locked python scripts/gridstress check 2025-04-29
+```
+
+To upgrade existing volumes, stop the stream with `docker compose stop spark`, then run the prepare and batch commands above once. Prepare adds the forecast tables and updates the image. Batch trains the model. Previous replay runs have no issued AI forecasts. Run one preparation or batch job at a time.
+
+Wait for all batches after each replay. Compare runs over the same dates at 100 and 500 readings per second. Collect the metrics immediately after each backlog drains. The check requires every expected key from the latest registered replay and the same end date. Previous rows cannot satisfy it. The coverage panel counts whole Sydney source days and shows expected slots, arrivals, outstanding messages, unclear timestamps and missing values. Rejected Kafka messages are kept in PostgreSQL in rejected_events with their partition, offset and reason. Record the printed rate, mean send-to-storage delay and weather coverage alongside Docker memory and CPU settings. Use the Spark UI to see whether pending batches drain. The small driver-side database writer and one broker limit throughput. Adding Kafka partitions, Spark workers and partitioned database writes would address higher sustained volumes.
 
 ## Architecture and analytics
 
 ```text
-Ausgrid CSVs + Open-Meteo JSON → raw volume → cleaned Spark Parquet
-                                             ├─ batch → baseline and historical scores → PostgreSQL
-                                             └─ paced Python replay → Kafka → Spark stream → PostgreSQL
-                                                                                              ↓
-                                                                                           Grafana
+Ausgrid demand + recorded weather → Spark batch → trained model and median benchmark
+Trained model + each replay day's calendar and weather → PostgreSQL daily forecasts
+Recorded readings → paced Python sender → Kafka → Spark stream → PostgreSQL actuals
+Grafana → compares each actual reading with its issued forecast
 ```
 
-Spark batch uses May 2024 through January 2025 to calculate median MW for each station, Sydney hour, weekday/weekend, season and 5°C temperature band. Each group needs five distinct source dates. Sparse groups successively drop temperature, season and day type. February sets each station's 99th percentile absolute difference. March through 29 April is held out. Spark stores the baseline by content hash and shares the scoring code across both paths. An alert requires usable demand, weather, baseline and threshold.
+Spark trains a gradient-boosted tree model on May 2024 through January 2025, using station, Sydney quarter-hour, weekday, month, temperature and humidity. February sets a separate alert threshold for each station at the 99th percentile of its absolute prediction errors. Model files and thresholds share a version in the lake. Replay pins that version when it starts.
+
+For the simulation, recorded hourly Sydney weather stands in for a perfect weather forecast. At the start of each replay day the model predicts the three stations’ 15-minute demand using the calendar and weather. It publishes the full day to PostgreSQL before sending its meter readings. Slots follow the source’s 00:15 through 24:00 convention. Unclear daylight-saving times are skipped. Missing weather leaves a forecast gap. Grafana flags valid readings when the absolute difference from their issued forecast exceeds the calibrated threshold.
+
+The original median method remains the benchmark in the batch and stream score tables. After replay, `check` compares the AI and median methods on the same valid readings and prints each station’s mean absolute error in MW. Smaller values mean closer predictions. Results measure error with known weather. To run the training-cutoff and calendar checks, use `docker compose run --rm -T --no-deps spark --master "local[2]" /opt/gridstress/jobs/check_forecast.py`.
+
+On the March 1 to April 29 replay, the mean absolute errors in MW were:
+
+| Station | Valid readings compared | AI forecast | Median benchmark |
+| --- | ---: | ---: | ---: |
+| City Central | 5,684 | 4.043 | 6.792 |
+| City North | 5,755 | 3.189 | 5.672 |
+| City South | 5,755 | 3.460 | 6.609 |
 
 The three source files contain 104,832 cells and 2,838 blanks. The cleaned Parquet retains all cells with their labels and source dates. Ambiguous and nonexistent Sydney times stay there for review. They cannot be assigned a unique stream timestamp. Combined demand requires three valid station readings. Weather describes one reference point for all three stations. Source data comes from [Ausgrid](https://www.ausgrid.com.au/about-us/about-ausgrid/research-data-sets/distribution-zone-substation-data) and the [Open-Meteo historical weather API](https://open-meteo.com/en/docs/historical-weather-api).
 
-Run `python3 scripts/test-prepare.py` to verify source accounting and daylight-saving handling. Run `docker compose run --rm -T --no-deps spark --master "local[2]" /opt/gridstress/jobs/check_scoring.py` to test six scoring cases. The database comparison checks every held-out key, status, score and alert after replay. Use the default Compose configuration below for the separate synthetic connection test. Return to the real stream with `scripts/gridstress stream`.
+Run `uv run --locked python scripts/test-prepare.py` to verify source accounting and daylight-saving handling. Run `docker compose run --rm -T --no-deps spark --master "local[2]" /opt/gridstress/jobs/check_scoring.py` to test six scoring cases. The database comparison checks every held-out key, status, score and alert after replay. Use the default Compose configuration below for the separate synthetic connection test. Return to the real stream with `uv run --locked python scripts/gridstress stream`.
 
 ## Semester delivery
 
@@ -49,8 +73,9 @@ For the proposal, record the participating students and actual responsibilities.
 
 ## Start the synthetic connection test
 
-Run these commands from this folder with Docker Desktop running. Docker needs
-access to Docker Hub and Maven Central on the first run. Around 6 GB of memory
+Run these commands from this folder with Docker Desktop running. The first run
+downloads images from Docker Hub and GitHub Container Registry, Python packages
+from PyPI, and the Spark connector from Maven Central. Around 6 GB of memory
 allocated to Docker is a reasonable starting point for this local setup.
 
 ```sh
@@ -73,13 +98,12 @@ connector is downloaded at first startup and kept in a named cache volume.
 
 ```sh
 docker compose run --rm demo-producer
-sh scripts/check-demo.sh
+uv run --locked python scripts/gridstress demo-check
 ```
 
 The producer sends nine synthetic readings for City Central, City North and
-City South. They are examples, not actual Ausgrid measurements. Spark stores
-them in `demo_readings` and archives each batch as Parquet. The producer uses
-Kafka's bundled CLI for this test; the actual CSV replay producer will be Python.
+City South. Spark stores them in `demo_readings` and archives each batch as
+Parquet. The demo and Sydney replay use the same Python Kafka sender.
 
 Open [Grafana](http://localhost:3000/d/gridstress-demo) and log in with `admin`
 and the `GRAFANA_ADMIN_PASSWORD` from `.env` (default `gridstress_admin_local`).
@@ -92,7 +116,7 @@ rows. To check recovery, restart Spark, run the producer again and check again:
 ```sh
 docker compose restart spark
 docker compose run --rm demo-producer
-sh scripts/check-demo.sh
+uv run --locked python scripts/gridstress demo-check
 ```
 
 Check stored data directly:

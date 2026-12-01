@@ -1,28 +1,66 @@
-#!/usr/bin/env bash
-set -euo pipefail
-cd "$(dirname "$0")/.."
-dc=(docker compose)
-sql() { "${dc[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -U gridstress -d gridstress "$@"; }
-case "${1:-}" in
-  prepare)
-    "${dc[@]}" up -d postgres kafka kafka-init grafana
-    sql < docker/postgres/project.sql
-    "${dc[@]}" exec -T kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic gridstress.demand.v1 --partitions 3 --replication-factor 1
-    "${dc[@]}" run --build --rm -T --no-deps --entrypoint python3 spark /opt/gridstress/jobs/prepare.py
-    ;;
-  batch)
-    "${dc[@]}" run --rm -T --no-deps spark --master 'local[2]' --conf spark.sql.shuffle.partitions=2 /opt/gridstress/jobs/project.py batch
-    ;;
-  stream)
-    docker compose -f compose.yaml -f compose.project.yaml up -d spark
-    ;;
-  replay)
-    shift
-    "${dc[@]}" run --rm -T --no-deps spark --master 'local[2]' /opt/gridstress/jobs/project.py replay "$@" |
-      "${dc[@]}" exec -T kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:9092 --topic gridstress.demand.v1 --producer-property acks=all
-    ;;
-  check)
-    sql -v end_date="${2:-2025-03-31}" < scripts/check-project.sql
-    ;;
-  *) echo "Usage: scripts/gridstress {prepare|batch|stream|replay [--rate N --end YYYY-MM-DD]|check [YYYY-MM-DD]}" >&2; exit 2 ;;
-esac
+#!/usr/bin/env python3
+"""Run the GridStress jobs through Docker Compose."""
+
+import argparse
+import math
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+JOBS = "/opt/gridstress/jobs"
+DATES = ("2025-03-31", "2025-04-29")
+
+
+def compose(*args, project=False, **kwargs):
+    files = ("-f", "compose.yaml", "-f", "compose.project.yaml") if project else ()
+    subprocess.run(["docker", "compose", *files, *args], cwd=ROOT, check=True, **kwargs)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("prepare", "batch", "stream", "demo-check"):
+        commands.add_parser(name)
+    replay = commands.add_parser("replay", help="Start a fresh replay in Grafana")
+    replay.add_argument("--end", choices=DATES, default=DATES[0])
+    replay.add_argument("--rate", type=float, default=100)
+    check = commands.add_parser("check")
+    check.add_argument("end", nargs="?", choices=DATES, default=DATES[0])
+    args = parser.parse_args()
+    run = ("run", "--rm", "-T", "--no-deps")
+    python_job = (*run, "--entrypoint", "python3", "spark")
+
+    if args.command == "prepare":
+        compose("up", "-d", "--wait", "postgres", "kafka", "grafana")
+        with (ROOT / "docker/postgres/project.sql").open() as sql:
+            compose("exec", "-T", "postgres", "psql", "-v", "ON_ERROR_STOP=1",
+                    "-U", "gridstress", "-d", "gridstress", stdin=sql)
+        compose("exec", "-T", "kafka", "/opt/kafka/bin/kafka-topics.sh",
+                "--bootstrap-server", "kafka:9092", "--create", "--if-not-exists",
+                "--topic", "gridstress.demand.v1", "--partitions", "3",
+                "--replication-factor", "1")
+        compose(*run, "--build", "--entrypoint", "python3", "spark", f"{JOBS}/prepare.py")
+    elif args.command == "batch":
+        compose(*run, "spark", "--master", "local[2]", "--conf",
+                "spark.sql.shuffle.partitions=2", f"{JOBS}/project.py", "batch")
+    elif args.command == "stream":
+        compose("up", "-d", "spark", project=True)
+    elif args.command == "replay":
+        if not math.isfinite(args.rate) or args.rate <= 0:
+            replay.error("rate must be positive and finite")
+        compose("up", "-d", "--wait", "--wait-timeout", "180", "spark", project=True)
+        compose(*run, "spark", "--master", "local[2]", f"{JOBS}/project.py",
+                "replay", "--end", args.end, "--rate", str(args.rate))
+    elif args.command == "check":
+        compose(*python_job, f"{JOBS}/check_results.py", args.end)
+    else:
+        compose(*python_job, f"{JOBS}/check_results.py", "demo")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        raise SystemExit(error.returncode) from None
+    except KeyboardInterrupt:
+        raise SystemExit(130) from None

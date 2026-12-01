@@ -5,8 +5,9 @@ import json
 import math
 import os
 import shutil
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.request import urlopen
 from zoneinfo import ZoneInfo
 
@@ -30,6 +31,7 @@ def utc_time(day, label):
 
 
 def cells(source):
+    dates = {(date(2024, 5, 1) + timedelta(days=i)).isoformat() for i in range(364)}
     labels = {f"{i // 60:02d}:{i % 60:02d}" for i in range(15, 1441, 15)}
     for station in STATIONS:
         with (source / f"{station} FY25.csv").open(
@@ -44,6 +46,7 @@ def cells(source):
                 if (
                     row["Zone Substation"] != station
                     or row["Unit"] != "MW"
+                    or day not in dates
                     or day in seen
                 ):
                     raise ValueError(f"Invalid source row for {station} {day}")
@@ -69,21 +72,26 @@ def cells(source):
                         "load_mw": load if valid else None,
                         "quality": quality,
                     }
+            if seen != dates:
+                raise ValueError(f"Missing dates for {station}: {sorted(dates - seen)}")
 
 
 def prepare():
     raw = LAKE / "raw"
     raw.mkdir(parents=True, exist_ok=True)
-    for station in STATIONS:
-        name = f"{station} FY25.csv"
-        shutil.copyfile(
-            Path(os.getenv("AUSGRID_INPUT", "/data/raw/ausgrid")) / name, raw / name
-        )
-    tmp = LAKE / "cells.tmp"
-    with tmp.open("w") as f:
-        for cell in cells(raw):
-            print(json.dumps(cell), file=f)
-    tmp.replace(LAKE / "cells.jsonl")
+    source = Path(os.getenv("AUSGRID_INPUT", "/data/raw/ausgrid"))
+    with TemporaryDirectory(dir=LAKE) as staging:
+        stage = Path(staging)
+        for station in STATIONS:
+            name = f"{station} FY25.csv"
+            shutil.copyfile(source / name, stage / name)
+        prepared = stage / "cells.jsonl"
+        with prepared.open("w") as f:
+            for cell in cells(stage):
+                print(json.dumps(cell), file=f)
+        for csv_file in stage.glob("*.csv"):
+            csv_file.replace(raw / csv_file.name)
+        prepared.replace(LAKE / "cells.jsonl")
     cache = raw / "weather.json"
     if not cache.exists():
         with urlopen(WEATHER_URL, timeout=120) as response:
@@ -100,6 +108,7 @@ def prepare():
             != 1
         ):
             raise ValueError("Incomplete hourly response")
+        tmp = raw / "weather.tmp"
         tmp.write_bytes(data)
         tmp.replace(cache)
 

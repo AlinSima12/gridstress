@@ -1,0 +1,7 @@
+[project]
+name = "gridstress"
+version = "0.1.0"
+requires-python = ">=3.10"
+
+[dependency-groups]
+runtime = ["confluent-kafka", "numpy>=1.22", "psycopg2-binary==2.9.13"]
