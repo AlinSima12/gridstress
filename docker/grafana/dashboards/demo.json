@@ -1,0 +1,58 @@
+{
+  "uid": "gridstress-demo",
+  "title": "GridStress connection test",
+  "description": "Synthetic Sydney readings for testing Kafka, Spark and PostgreSQL. These are not measured electricity demand or weather analytics.",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": false,
+  "tags": ["gridstress", "synthetic-demo"],
+  "timezone": "Australia/Sydney",
+  "refresh": "5s",
+  "time": {"from": "2025-02-28T23:59:00Z", "to": "2025-03-01T01:00:00Z"},
+  "panels": [
+    {
+      "id": 1,
+      "type": "text",
+      "title": "Demo scope",
+      "gridPos": {"x": 0, "y": 0, "w": 24, "h": 3},
+      "options": {
+        "mode": "markdown",
+        "content": "This dashboard uses **nine synthetic readings** for three Sydney substations. Run the demo producer to load them. Weather imports, demand baselines and alerts are the next implementation steps."
+      }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Synthetic demand by substation in MW",
+      "gridPos": {"x": 0, "y": 3, "w": 24, "h": 10},
+      "datasource": {"type": "postgres", "uid": "gridstress-postgres"},
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT event_time AS time, load_mw AS value, substation_id AS metric FROM demo_readings WHERE $__timeFilter(event_time) ORDER BY event_time, substation_id"
+        }
+      ],
+      "fieldConfig": {"defaults": {"decimals": 2, "min": 0}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}}
+    },
+    {
+      "id": 3,
+      "type": "table",
+      "title": "Stored demo readings",
+      "gridPos": {"x": 0, "y": 13, "w": 24, "h": 8},
+      "datasource": {"type": "postgres", "uid": "gridstress-postgres"},
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT substation_id, event_time, load_mw, ingested_at FROM demo_readings ORDER BY event_time, substation_id"
+        }
+      ]
+    }
+  ]
+}

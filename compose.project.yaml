@@ -1,0 +1,13 @@
+services:
+  spark:
+    command:
+      - --master
+      - local[2]
+      - --conf
+      - spark.sql.shuffle.partitions=2
+      - --conf
+      - spark.jars.ivy=/home/spark/.ivy2
+      - --packages
+      - org.apache.spark:spark-sql-kafka-0-10_2.13:4.1.4
+      - /opt/gridstress/jobs/project.py
+      - stream

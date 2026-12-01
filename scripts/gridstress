@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+dc=(docker compose)
+sql() { "${dc[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -U gridstress -d gridstress "$@"; }
+case "${1:-}" in
+  prepare)
+    "${dc[@]}" up -d postgres kafka kafka-init grafana
+    sql < docker/postgres/project.sql
+    "${dc[@]}" exec -T kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic gridstress.demand.v1 --partitions 3 --replication-factor 1
+    "${dc[@]}" run --build --rm -T --no-deps --entrypoint python3 spark /opt/gridstress/jobs/prepare.py
+    ;;
+  batch)
+    "${dc[@]}" run --rm -T --no-deps spark --master 'local[2]' --conf spark.sql.shuffle.partitions=2 /opt/gridstress/jobs/project.py batch
+    ;;
+  stream)
+    docker compose -f compose.yaml -f compose.project.yaml up -d spark
+    ;;
+  replay)
+    shift
+    "${dc[@]}" run --rm -T --no-deps spark --master 'local[2]' /opt/gridstress/jobs/project.py replay "$@" |
+      "${dc[@]}" exec -T kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:9092 --topic gridstress.demand.v1 --producer-property acks=all
+    ;;
+  check)
+    sql -v end_date="${2:-2025-03-31}" < scripts/check-project.sql
+    ;;
+  *) echo "Usage: scripts/gridstress {prepare|batch|stream|replay [--rate N --end YYYY-MM-DD]|check [YYYY-MM-DD]}" >&2; exit 2 ;;
+esac

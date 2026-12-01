@@ -1,0 +1,190 @@
+name: gridstress
+
+services:
+  kafka:
+    image: apache/kafka:4.2.2
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${KAFKA_HOST_PORT:-19092}:19092"
+    environment:
+      CLUSTER_ID: 4L6g3nShT-eMCtK--X86sw
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://:9092,EXTERNAL://:19092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:${KAFKA_HOST_PORT:-19092}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_LOG_RETENTION_HOURS: 168
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "KAFKA_HEAP_OPTS='-Xms32m -Xmx128m' /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list"]
+      interval: 15s
+      timeout: 10s
+      retries: 12
+      start_period: 30s
+    mem_limit: 1g
+
+  kafka-init:
+    image: apache/kafka:4.2.2
+    environment:
+      KAFKA_HEAP_OPTS: -Xms32m -Xmx128m
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/opt/kafka/bin/kafka-topics.sh"]
+    command:
+      - --bootstrap-server
+      - kafka:9092
+      - --create
+      - --if-not-exists
+      - --topic
+      - gridstress.demand.demo.v1
+      - --partitions
+      - "3"
+      - --replication-factor
+      - "1"
+    mem_limit: 256m
+
+  postgres:
+    image: postgres:17.11-bookworm
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5433}:5432"
+    environment:
+      POSTGRES_DB: gridstress
+      POSTGRES_USER: gridstress
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-gridstress_local}
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:-grafana_reader_local}
+      TZ: UTC
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres/init.sh:/docker-entrypoint-initdb.d/001-init.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U gridstress -d gridstress"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    mem_limit: 512m
+
+  spark:
+    build:
+      context: ./docker/spark
+    image: gridstress-spark:4.1.4-local
+    restart: unless-stopped
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_TOPIC: gridstress.demand.demo.v1
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: gridstress
+      PGUSER: gridstress
+      PGPASSWORD: ${POSTGRES_PASSWORD:-gridstress_local}
+      SPARK_LOCAL_IP: 127.0.0.1
+      PYTHONUNBUFFERED: "1"
+      TZ: UTC
+    ports:
+      - "127.0.0.1:${SPARK_UI_PORT:-4040}:4040"
+    volumes:
+      - ./jobs:/opt/gridstress/jobs:ro
+      - type: bind
+        source: ${AUSGRID_DATA_DIR:-./Ausgrid Distribution Zone Substation Data FY25}
+        target: /data/raw/ausgrid
+        read_only: true
+        bind:
+          create_host_path: false
+      - lake_data:/data/lake
+      - spark_checkpoints:/data/checkpoints
+      - spark_ivy:/home/spark/.ivy2
+    entrypoint: ["/opt/spark/bin/spark-submit"]
+    command:
+      - --master
+      - local[2]
+      - --driver-memory
+      - 1g
+      - --conf
+      - spark.sql.shuffle.partitions=2
+      - --conf
+      - spark.jars.ivy=/home/spark/.ivy2
+      - --packages
+      - org.apache.spark:spark-sql-kafka-0-10_2.13:4.1.4
+      - /opt/gridstress/jobs/demo_stream.py
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4040/api/v1/applications', timeout=3).read()"]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+      start_period: 120s
+    mem_limit: 2g
+
+  grafana:
+    image: grafana/grafana:13.2.1
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${GRAFANA_HOST_PORT:-3000}:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-gridstress_admin_local}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:-grafana_reader_local}
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./docker/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./docker/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    mem_limit: 512m
+
+  # Run explicitly with: docker compose run --rm demo-producer
+  demo-producer:
+    image: apache/kafka:4.2.2
+    profiles: ["demo"]
+    environment:
+      KAFKA_HEAP_OPTS: -Xms32m -Xmx128m
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    volumes:
+      - ./demo/events.jsonl:/demo/events.jsonl:ro
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - >-
+        /opt/kafka/bin/kafka-console-producer.sh
+        --bootstrap-server kafka:9092
+        --topic gridstress.demand.demo.v1
+        --producer-property acks=all
+        < /demo/events.jsonl
+    mem_limit: 256m
+
+volumes:
+  kafka_data:
+  postgres_data:
+  lake_data:
+  spark_checkpoints:
+  spark_ivy:
+  grafana_data:

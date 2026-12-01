@@ -1,0 +1,9 @@
+.env
+.DS_Store
+__pycache__/
+*.py[cod]
+/Ausgrid average electricity consumption by LGA 2025.xlsx
+/Ausgrid Distribution Zone Substation Data FY25/*
+!/Ausgrid Distribution Zone Substation Data FY25/City Central 132_11kV FY25.csv
+!/Ausgrid Distribution Zone Substation Data FY25/City North 132_11kV FY25.csv
+!/Ausgrid Distribution Zone Substation Data FY25/City South 132_11kV FY25.csv

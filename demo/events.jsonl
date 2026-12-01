@@ -1,0 +1,9 @@
+{"substation_id":"City Central 132_11kV","event_time":"2025-03-01T00:00:00Z","load_mw":40.0}
+{"substation_id":"City North 132_11kV","event_time":"2025-03-01T00:00:00Z","load_mw":25.0}
+{"substation_id":"City South 132_11kV","event_time":"2025-03-01T00:00:00Z","load_mw":30.0}
+{"substation_id":"City Central 132_11kV","event_time":"2025-03-01T00:15:00Z","load_mw":41.0}
+{"substation_id":"City North 132_11kV","event_time":"2025-03-01T00:15:00Z","load_mw":25.5}
+{"substation_id":"City South 132_11kV","event_time":"2025-03-01T00:15:00Z","load_mw":31.0}
+{"substation_id":"City Central 132_11kV","event_time":"2025-03-01T00:30:00Z","load_mw":42.0}
+{"substation_id":"City North 132_11kV","event_time":"2025-03-01T00:30:00Z","load_mw":26.0}
+{"substation_id":"City South 132_11kV","event_time":"2025-03-01T00:30:00Z","load_mw":32.0}
