@@ -97,7 +97,6 @@ services:
       PGDATABASE: gridstress
       PGUSER: gridstress
       PGPASSWORD: ${POSTGRES_PASSWORD:-gridstress_local}
-      SPARK_LOCAL_IP: 127.0.0.1
       PYTHONUNBUFFERED: "1"
       TZ: UTC
     ports:

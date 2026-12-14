@@ -24,11 +24,8 @@ def main():
     replay = commands.add_parser("replay", help="Start a fresh replay in Grafana")
     replay.add_argument("--end", choices=DATES, default=DATES[0])
     replay.add_argument("--rate", type=float, default=100)
-    check = commands.add_parser("check")
-    check.add_argument("end", nargs="?", choices=DATES, default=DATES[0])
     args = parser.parse_args()
     run = ("run", "--rm", "-T", "--no-deps")
-    python_job = (*run, "--entrypoint", "python3", "spark")
 
     if args.command == "prepare":
         compose("up", "-d", "--wait", "postgres", "kafka", "grafana")
@@ -51,10 +48,8 @@ def main():
         compose("up", "-d", "--wait", "--wait-timeout", "180", "spark", project=True)
         compose(*run, "spark", "--master", "local[2]", f"{JOBS}/project.py",
                 "replay", "--end", args.end, "--rate", str(args.rate))
-    elif args.command == "check":
-        compose(*python_job, f"{JOBS}/check_results.py", args.end)
     else:
-        compose(*python_job, f"{JOBS}/check_results.py", "demo")
+        compose(*run, "--entrypoint", "python3", "spark", f"{JOBS}/check_demo.py")
 
 
 if __name__ == "__main__":

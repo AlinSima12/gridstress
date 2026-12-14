@@ -8,13 +8,13 @@ A high reading can be typical for one substation and unusual for another. GridSt
 
 Ausgrid supplied 364 days of quarter-hour readings for each station, from 1 May 2024 through 29 April 2025. The three files contain 104,832 source cells, including 2,838 blanks. Each cell retains its source date and time label. The importer set aside 24 cells whose local time could not be mapped to a unique UTC instant during daylight-saving changes. The raw weather response contains hourly temperature and relative humidity from Open-Meteo.
 
-A local volume retains the raw inputs and cleaned Parquet history. Spark calculates baseline groups in batch. During replay, Kafka separates the paced producer from the Spark consumer and retains outstanding messages across a restart. PostgreSQL provides indexed results at one row per station and reading time. Grafana queries these results with a read-only account. The [architecture diagram and deployment guide](../README.md) describe the connections and commands.
+A local volume retains the raw inputs and cleaned Parquet history. Spark stores historical readings and trains the forecast model in batch. During replay, Kafka separates the paced producer from the Spark consumer and retains outstanding messages across a restart. PostgreSQL provides indexed results at one row per station and reading time. Grafana queries these results with a read-only account. The [architecture diagram and deployment guide](../README.md) describe the connections and commands.
 
 ## Analysis
 
 City Central averaged **44.91 MW** across 10,345 valid readings from 15°C to below 20°C. It averaged **52.19 MW** across 10,971 readings from 20°C to below 25°C and **64.02 MW** across 2,554 readings from 25°C to below 30°C. The warmer bands coincided with higher average demand. These averages also include differences in hour, season and weekday usage.
 
-The median benchmark uses historical demand in groups with at least five distinct dates. Grafana flags differences from the daily AI forecast using each station’s February threshold. At 08:45 Sydney time on 14 March 2025, City Central recorded **82.273 MW** against an AI forecast of **60.294 MW**. The **21.979 MW** difference exceeded its **20.456 MW** threshold. This reading warrants review. Capacity and network switching records would be needed to diagnose equipment stress.
+Grafana flags differences from the daily AI forecast using each station’s February threshold. At 08:45 Sydney time on 14 March 2025, City Central recorded **82.273 MW** against an AI forecast of **60.294 MW**. The **21.979 MW** difference exceeded its **20.456 MW** threshold. This reading warrants review. Capacity and network switching records would be needed to diagnose equipment stress.
 
 ## Verification
 
@@ -26,4 +26,4 @@ A follow-up recovery test tagged each replay with its own ID. With Spark stopped
 
 ## Limits and reproducibility
 
-The prototype uses one Kafka broker, Spark local mode with two worker threads, and one PostgreSQL writer. Higher volumes would first require measuring backlog, then scaling the limiting component. Raw inputs, versioned baseline snapshots and fixed date splits support reproduction. The team should record individual contributions and present the live run themselves. ChatGPT assisted with design, implementation, tests, documentation and presentation content.
+The prototype uses one Kafka broker, Spark local mode with two worker threads, and one PostgreSQL writer. Higher volumes would first require measuring backlog, then scaling the limiting component. Raw inputs, versioned forecast models and fixed date splits support reproduction. The team should record individual contributions and present the live run themselves. ChatGPT assisted with design, implementation, tests, documentation and presentation content.

@@ -5,9 +5,30 @@ GridStress replays 15-minute electricity demand from three Sydney substations an
 | Phase | What it does | Main tools |
 | --- | --- | --- |
 | Prepare | Validate Ausgrid CSVs and cache hourly Sydney temperature and humidity from Open-Meteo. | Python |
-| Batch | Write cleaned history to Parquet, train a gradient-boosted tree forecast, and build a historical median for comparison. | Apache Spark, Spark ML, PostgreSQL |
+| Batch | Write cleaned history to Parquet, and train a gradient-boosted tree forecast. | Apache Spark, Spark ML, PostgreSQL |
 | Replay | Write each day's forecasts before sending its recorded readings to Kafka. Spark checks and stores the incoming readings. | Python, Apache Kafka, Spark Structured Streaming, PostgreSQL |
-| View and verify | Show demand, forecasts, alerts, and coverage. Check that the latest replay matches the batch results. | Grafana, Python, PostgreSQL |
+| View | Show demand, forecasts, alerts, and replay coverage. | Grafana, PostgreSQL |
+
+## Quick start
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/), start Docker Desktop, and open a terminal in the repository root.
+
+**Upgrading from an older GridStress version?** If its Docker volumes are still on your machine, run this once before `prepare`. It permanently deletes the old GridStress data, including saved results and models. First-time users can skip this step.
+
+```sh
+docker compose down --volumes --remove-orphans
+```
+
+Run these commands in order. Wait for each command to finish before running the next one.
+
+```sh
+test -f .env || cp .env.example .env
+uv run --locked python scripts/gridstress prepare
+uv run --locked python scripts/gridstress batch
+uv run --locked python scripts/gridstress replay --end 2025-03-31 --rate 30
+```
+
+Sign in to [Grafana](http://localhost:3000/d/gridstress-sydney) as `admin` with `GRAFANA_ADMIN_PASSWORD` from `.env`. Open [Spark Structured Streaming](http://localhost:4040/StreamingQuery/) to watch the replay batches.
 
 ## Run the Sydney pipeline
 
@@ -60,19 +81,7 @@ Keep the [Sydney dashboard](http://localhost:3000/d/gridstress-sydney) open duri
 | Missing and received readings | **Replay coverage by Sydney source day**. It counts expected slots, arrivals, outstanding messages, unclear clock-change times, and missing or invalid values. |
 | Streaming progress | Open the [Spark UI](http://localhost:4040) and select **Structured Streaming**, or run `docker compose logs -f spark`. Press Ctrl+C to stop following logs. |
 
-### 4. Verify the replay
-
-Run the check after the sender prints `Kafka acknowledged ... readings`.
-
-```sh
-uv run --locked python scripts/gridstress check 2025-03-31
-```
-
-Pass the same end date used for replay. If you leave it out, the check uses `2025-03-31`. Kafka can finish receiving messages while Spark is still storing them. If the run is incomplete, wait for the coverage panel to fill in and repeat the check.
-
-The terminal reports the stored reading count, weather coverage, measured readings per second, average send-to-storage delay, and forecast error by station. The check compares the latest run's readings and median scores with batch history. It also checks forecast coverage and compares the two forecast methods using mean absolute error in MW. Lower values mean closer predictions.
-
-In a previous March 1 to April 29 replay, the forecast and median errors were 4.043 and 6.792 MW for City Central, 3.189 and 5.672 MW for City North, and 3.460 and 6.609 MW for City South.
+After the sender prints `Kafka acknowledged ... readings`, Spark may still be writing to PostgreSQL. Watch **Replay coverage by Sydney source day**. When the `missing` column reaches zero for all three stations in the replay date range, the expected messages have arrived.
 
 ## Inspect the data lake
 
@@ -86,7 +95,6 @@ In a previous March 1 to April 29 replay, the forecast and median errors were 4.
 | `raw/weather.json` | `prepare` | Cached Open-Meteo response with hourly timestamps in UTC, temperature in °C, and relative humidity in percent. |
 | `cells.jsonl` | `prepare` | One JSON record per source cell, including station, source date, slot label, UTC timestamp, MW, and data quality. |
 | `clean/` | `batch` | The normalized readings in Parquet, a format Spark can query by column. Replay reads this directory. |
-| `baseline.version` | `batch` | ID of the median benchmark the Sydney stream loads from the PostgreSQL `baselines` table. |
 | `forecast.version` | `batch` | ID of the trained forecast model that a new replay loads from `models/`. |
 | `models/` | `batch` | One directory per forecast model version, with the Spark model in `model/` and each station's alert threshold in `thresholds.json`. |
 | `demo/` | Synthetic demo | Parquet archives of synthetic readings, stored under `batches/` by Spark batch ID. |
@@ -105,11 +113,10 @@ head -n 3 /data/lake/cells.jsonl
 python3 -c 'import json; data = json.load(open("/data/lake/raw/weather.json"))["hourly"]; print(json.dumps({key: values[:3] for key, values in data.items()}, indent=2))'
 ```
 
-After `batch`, show the active version IDs, the active model's files, and its alert thresholds in MW.
+After `batch`, show the active forecast model ID, the active model's files, and its alert thresholds in MW.
 
 ```sh
-printf 'Median benchmark: %s\nForecast model: %s\n' \
-  "$(cat /data/lake/baseline.version)" "$(cat /data/lake/forecast.version)"
+printf 'Forecast model: %s\n' "$(cat /data/lake/forecast.version)"
 model_dir="/data/lake/models/$(cat /data/lake/forecast.version)"
 ls -R "$model_dir/model"
 python3 -m json.tool "$model_dir/thresholds.json"
@@ -137,7 +144,6 @@ docker compose exec postgres psql -U gridstress -d gridstress
 
 ```sql
 SELECT * FROM history LIMIT 5;
-SELECT version, snapshot->'groups'->>0 AS sample_median FROM baselines LIMIT 5;
 SELECT * FROM replay_runs ORDER BY id DESC LIMIT 5;
 SELECT * FROM current_replay_readings LIMIT 5;
 SELECT * FROM current_forecast LIMIT 5;
@@ -145,7 +151,7 @@ SELECT * FROM daily_coverage LIMIT 5;
 SELECT partition_id, kafka_offset, reason FROM rejected_events LIMIT 5;
 ```
 
-These show batch history, saved median benchmarks, replay IDs, latest readings, forecasts and errors, daily coverage, and rejected Kafka messages. Use this command to inspect the partitions in the Sydney Kafka topic.
+These show batch history, replay IDs, latest readings, forecasts and errors, daily coverage, and rejected Kafka messages. Use this command to inspect the partitions in the Sydney Kafka topic.
 
 ```sh
 docker compose exec kafka /opt/kafka/bin/kafka-topics.sh \
@@ -178,7 +184,13 @@ docker compose down
 
 This stops the services and keeps the Docker volumes, including Kafka messages, PostgreSQL results, Parquet files, trained models, Spark checkpoints, connector downloads, and Grafana settings. PostgreSQL creates its database roles on first startup. Changing passwords in `.env` later requires updating the existing roles too.
 
-To refresh prepared data or upgrade existing volumes, stop Spark first, then run preparation and batch in order. Run one prepare or batch job at a time.
+For a full reset, this command permanently deletes GridStress's Docker volumes and their data. Then start again at [Prepare the input](#1-prepare-the-input).
+
+```sh
+docker compose down --volumes --remove-orphans
+```
+
+To refresh prepared data, stop Spark first, then run preparation and batch in order. Run one prepare or batch job at a time.
 
 ```sh
 docker compose stop spark
@@ -192,6 +204,6 @@ Local ports default to Grafana `3000`, Spark UI `4040`, PostgreSQL `5433`, and K
 
 The three source files contain 104,832 demand cells, including 2,838 blanks. Cleaned Parquet keeps every source cell for review. Replay skips times that cannot be mapped to a unique timestamp during a daylight-saving change. Missing weather leaves a forecast gap. The three stations share one weather reference point. Network switching and metering gaps can also affect the readings. [Ausgrid source data](https://www.ausgrid.com.au/about-us/about-ausgrid/research-data-sets/distribution-zone-substation-data) · [Open-Meteo historical weather](https://open-meteo.com/en/docs/historical-weather-api)
 
-See the [proposal](submission/proposal.md), [architecture](ARCHITECURE.md), [technical report and measured results](submission/report.md), and [presentation slides](submission/presentation.html). Open the slides in a browser and press Page Down to advance. The deck also prints to PDF.
+See the [proposal](submission/proposal.md), [architecture](ARCHITECTURE.md), [technical report and measured results](submission/report.md), and [presentation slides](submission/presentation.html). Open the slides in a browser and press Page Down to advance. The deck also prints to PDF.
 
-For the live demo, show batch history, a replay alert with its forecast, coverage, and the check results. Each team member should explain a component and trace the data path. Record individual contributions and AI use. ChatGPT assisted with architecture, implementation, documentation, and checks.
+For the live demo, show batch history, a replay alert with its forecast, and Grafana's coverage panel. Each team member should explain a component and trace the data path. Record individual contributions and AI use. ChatGPT assisted with architecture, implementation, documentation, and checks.

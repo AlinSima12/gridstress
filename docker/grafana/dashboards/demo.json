@@ -17,7 +17,7 @@
       "gridPos": {"x": 0, "y": 0, "w": 24, "h": 3},
       "options": {
         "mode": "markdown",
-        "content": "This dashboard uses **nine synthetic readings** for three Sydney substations. Run the demo producer to load them. Weather imports, demand baselines and alerts are the next implementation steps."
+        "content": "This dashboard uses **nine synthetic readings** for three Sydney substations. Run the demo producer to load them."
       }
     },
     {

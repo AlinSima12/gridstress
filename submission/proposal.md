@@ -6,4 +6,4 @@ The two sources are Ausgrid quarter-hour demand CSVs and hourly historical tempe
 
 ## Team responsibilities
 
-GridStress Sydney is a five-member project. The five areas are data preparation, Spark batch and the median benchmark, forecasting, Kafka replay and Spark streaming, and PostgreSQL results and Grafana. Record each member's name and actual contribution before submission. Each member should demonstrate their contribution and explain the full data path. [Team roles and presentation guide](team-roles.md)
+GridStress Sydney is a five-member project. The five areas are data preparation, Spark batch and historical analysis, forecasting, Kafka replay and Spark streaming, and PostgreSQL results and Grafana. Record each member's name and actual contribution before submission. Each member should demonstrate their contribution and explain the full data path. [Team roles and presentation guide](team-roles.md)

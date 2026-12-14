@@ -1,6 +1,6 @@
 """Connection test only: synthetic Kafka events -> Parquet and PostgreSQL.
 
-This job intentionally has no weather joins, baseline or anomaly detector yet.
+This job stores synthetic readings for the connection test.
 """
 
 import math
